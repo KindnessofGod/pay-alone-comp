@@ -3,6 +3,7 @@
 // WebRTC is tried first; if it does not connect within a few seconds (VPNs, strict networks), the same
 // conversation is opened over a WebSocket. The agent cannot move money; the fingerprint approves.
 import { Conversation, stripAudioTags, type VoiceConversation } from "@elevenlabs/client";
+import { micHold } from "./micHold";
 import { stageSend } from "./stage";
 import { playChime, type ChimeKind } from "./chimes";
 
@@ -18,6 +19,8 @@ export type LiveSession = {
   nudge: (text: string) => void;
   /** Re-opens the microphone and wakes the sound (after the fingerprint sheet, or when the mic went silent). */
   refreshAudio: (why: string) => Promise<void>;
+  /** Shuts the microphone while the PIN pad is open: the agent must never hear the PIN. */
+  holdMic: (on: boolean) => void;
 };
 
 export type LiveOptions = {
@@ -387,11 +390,12 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
   if (!conv) throw lastError ?? new Error("live voice could not connect");
   live.connected = true; // from now on a disconnect ends the conversation
   const c = conv;
+  const hold = micHold((m) => c.setMicMuted(m));
   let gateStop: (() => void) | null = null;
   if (lock) {
     try {
       const vg = await import("./voicegate");
-      if (vg.savedVoiceprint()) gateStop = vg.startGate({ stream, setMuted: (m) => c.setMicMuted(m), agentSpeaking: () => agentMode === "speaking", log: (l) => report("voicelock", l), onChange: (st, sc) => report("voicelock", `${st} ${sc?.toFixed(2) ?? ""}`) }).stop;
+      if (vg.savedVoiceprint()) gateStop = vg.startGate({ stream, setMuted: (m) => hold.gate(m), agentSpeaking: () => agentMode === "speaking", log: (l) => report("voicelock", l), onChange: (st, sc) => report("voicelock", `${st} ${sc?.toFixed(2) ?? ""}`) }).stop;
       else report("voicelock", "no voice saved: open the page with ?voicelock=enrol first");
     } catch (e) {
       report("voicelock start failed", e);
@@ -411,6 +415,7 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
     context: (text: string) => c.sendContextualUpdate(text),
     nudge: (text: string) => c.sendUserMessage(text),
     refreshAudio: async (why: string) => {
+      if (hold.held()) return; // PIN pad open: do not reopen the microphone (taps on the keys come here too)
       // iPadOS can pause a page's audio when a system sheet (Touch ID) appears; it does not always come back.
       const inner = c as unknown as { input?: { context?: AudioContext }; output?: { context?: AudioContext } };
       for (const ctx of [inner.input?.context, inner.output?.context]) {
@@ -424,9 +429,15 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
         await c.changeInputDevice({});
       } catch (e) {
         report(`mic refresh failed (${why})`, e);
+        hold.reapply();
         return;
       }
-      report(`mic refreshed (${why})`);
+      hold.reapply();
+      report(`mic refreshed (${why})${hold.held() ? ", still shut for the PIN" : ""}`);
+    },
+    holdMic: (on: boolean) => {
+      hold.hold(on);
+      report(on ? "mic shut: PIN pad open" : "mic open again: PIN pad closed");
     },
   };
 }

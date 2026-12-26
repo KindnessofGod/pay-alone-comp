@@ -1561,6 +1561,16 @@ function Approve({
     say(text);
   }
 
+  // While the fingerprint/PIN choice or the PIN pad is open, the live agent's microphone is shut:
+  // each key is read into the earpiece, and the agent (and its transcript) must never hear the PIN.
+  useEffect(() => {
+    if (!pinStep) return;
+    const s = live.session.current;
+    s?.holdMic(true);
+    s?.context("(The app: the customer is now choosing fingerprint or PIN and may type a PIN. Their microphone is off until it is done. Stay silent; the app will tell you the result.)");
+    return () => s?.holdMic(false);
+  }, [pinStep, live.session]);
+
   /** Guided demo: after "pay" or Approve payment, ask how to approve: fingerprint or PIN. */
   const openPinRef = useRef<(quiet?: boolean) => void>(() => undefined);
   openPinRef.current = (quiet) => openPin(quiet);
