@@ -263,7 +263,7 @@ interface Live {
   active: React.RefObject<boolean>;
   /** Set by the payment screen while it is shown, so the agent can pay or refuse the waiting payment. */
   handlers: React.RefObject<{ approve?: () => Promise<string>; refuse?: () => Promise<string>; ended?: () => void }>;
-  start: (requestId?: string) => Promise<boolean>;
+  start: (requestId?: string, after?: boolean) => Promise<boolean>;
   end: () => void;
   /** Between conversations: free listening for a greeting ("hello", "Pay Alone"), which starts a new one. */
   standby: boolean;
@@ -561,7 +561,7 @@ export default function WalletPage() {
   }, []);
 
   const startLiveVoice = useCallback(
-    async (requestId?: string): Promise<boolean> => {
+    async (requestId?: string, after = false): Promise<boolean> => {
       if (liveActive.current) return true;
       liveActive.current = true;
       liveFor.current = requestId ?? "";
@@ -570,7 +570,7 @@ export default function WalletPage() {
       let heardLines = 0;
       try {
         liveSession.current = await startLive({
-          startUrl: `/api/voice/agent?native=${inNativeApp() ? "1" : "0"}&tap=${fingerNoTap() === "tap" ? "1" : "0"}${requestId ? `&id=${encodeURIComponent(requestId)}` : ""}`,
+          startUrl: `/api/voice/agent?native=${inNativeApp() ? "1" : "0"}&tap=${fingerNoTap() === "tap" ? "1" : "0"}${requestId ? `&id=${encodeURIComponent(requestId)}` : ""}${after ? "&after=1" : ""}`,
           lang: prefs.lang,
           onMode: setLiveMode,
           onLine: (who, text) => {
@@ -2098,7 +2098,11 @@ function Home(props: {
   const [note, setNote] = useState("");
   async function talk() {
     setNote("");
-    if (typeof window !== "undefined" && speechHost(window) !== window) return demoCommand();
+    // Guided demo: the full live conversation first; short spoken turns only if it cannot start.
+    if (typeof window !== "undefined" && speechHost(window) !== window) {
+      if (!(await live.start())) await demoCommand();
+      return;
+    }
     if (!(await live.start())) {
       const text = "The voice is not available right now. Please try again in a moment.";
       setNote(text);
@@ -2168,6 +2172,8 @@ function Home(props: {
       releaseMic();
     }
   }
+  const liveNow = useRef(live);
+  liveNow.current = live;
   /** Guided demo, after a payment: the app asks if there is anything else, and the conversation goes on. */
   async function anythingElse(paid: string) {
     const bye = "Okay. Press Talk whenever you need me.";
@@ -2198,7 +2204,11 @@ function Home(props: {
     }
   }
   useEffect(() => {
-    const go = (e: Event) => void anythingElse(String((e as CustomEvent).detail ?? ""));
+    const go = async (e: Event) => {
+      // The full live conversation carries on ("Do you want to do anything else?"); short turns if it cannot start.
+      if (await liveNow.current.start(undefined, true)) return;
+      void anythingElse(String((e as CustomEvent).detail ?? ""));
+    };
     window.addEventListener("payalone:anything-else", go);
     return () => window.removeEventListener("payalone:anything-else", go);
     // eslint-disable-next-line react-hooks/exhaustive-deps
