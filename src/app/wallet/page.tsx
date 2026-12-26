@@ -821,7 +821,7 @@ export default function WalletPage() {
       if (r.status === "paid" && speechHost(window) !== window && prefs.on) {
         // Guided demo: after the receipt, the conversation goes on ("Do you want to do anything else?").
         await (prefs.natural ? hosted.play({ what: "result", id: r.id, lang: prefs.lang }, text) : voice.speak(text));
-        window.dispatchEvent(new Event("payalone:anything-else"));
+        window.dispatchEvent(new CustomEvent("payalone:anything-else", { detail: text }));
         return;
       }
       if (r.status === "paid") sayOurs({ what: "result", id: r.id }, text);
@@ -2106,74 +2106,104 @@ function Home(props: {
     }
   }
   /**
-   * Guided demo: the live conversation needs a judge code, so the microphone button takes one short spoken
-   * command instead. Only savings for now. The amount then comes back from the wallet's quote and is read out
-   * on the approval screen, which still needs the PIN or fingerprint. Voice never moves money.
+   * Guided demo: the live conversation needs a judge code, so the microphone opens the same orb panel and takes
+   * short spoken turns instead. Only savings for now. The amount then comes back from the wallet's quote and is
+   * read out on the approval screen, which still needs the PIN or fingerprint. Voice never moves money.
    */
-  async function demoCommand(already = "") {
+  const [dlg, setDlg] = useState<{ mode: LiveMode; lines: { who: "app" | "you"; text: string }[] } | null>(null);
+  const dlgStop = useRef(false);
+  function endDlg() {
+    dlgStop.current = true;
+    voice.stop?.();
+    releaseMic();
+    setDlg(null);
+  }
+  /** The app says a line: in the orb panel and out loud, word for word. */
+  async function appSays(text: string) {
+    setNote(text);
+    setDlg((d) => ({ mode: "speaking", lines: [...(d?.lines ?? []), { who: "app", text }] }));
+    await voice.speak(text);
+  }
+  /** One short answer from the customer, shown in the orb panel. */
+  async function youSay(clear?: (t: string) => boolean) {
+    setDlg((d) => ({ mode: "listening", lines: d?.lines ?? [] }));
+    const heard = await heardOnce(clear);
+    if (heard) setDlg((d) => ({ mode: "connecting", lines: [...(d?.lines ?? []), { who: "you", text: heard }] }));
+    return heard;
+  }
+  async function demoCommand(already = "", fresh = true) {
     const ask = "What would you like to do? You can say: put 5,000 naira in my savings.";
+    if (fresh) {
+      dlgStop.current = false;
+      setDlg({ mode: "connecting", lines: [] });
+    }
     warmMic();
     try {
       let heard = already;
       if (!heard) {
-        setNote(ask);
-        await voice.speak(ask);
-        heard = await heardOnce();
+        await appSays(ask);
+        if (dlgStop.current) return;
+        heard = await youSay((t) => Boolean(saveCommand(t)));
+        if (dlgStop.current) return;
       }
       const amount = saveCommand(heard);
       if (!amount) {
-        const text = heard
-          ? `I heard: ${heard.replace(/[.!?\s]+$/, "")}. I can only put money in your savings in this demo. Press Talk and say: put 5,000 naira in my savings.`
-          : "I did not hear anything. Press Talk and say: put 5,000 naira in my savings.";
-        setNote(text);
-        say(text);
+        await appSays(
+          heard
+            ? `I heard: ${heard.replace(/[.!?\s]+$/, "")}. I can only put money in your savings in this demo. Press Talk and say: put 5,000 naira in my savings.`
+            : "I did not hear anything. Press Talk and say: put 5,000 naira in my savings.",
+        );
+        setDlg(null);
         return;
       }
-      setNote(`I heard: ${heard.replace(/[.!?\s]+$/, "")}. Getting the exact amount from your wallet.`);
+      await appSays("Getting the exact amount from your wallet.");
       await api("/api/wallet/grow", { method: "POST", body: { action: "save", amount } });
-      props.refresh(); // the approval screen opens and reads the wallet's own amount
+      setDlg(null); // the approval screen opens with its own orb panel and reads the wallet's own amount
+      props.refresh();
     } catch (e) {
       const err = errorText(e);
-      const text = err.kind === "unknown" ? "I could not use the microphone. Please press Talk and try again." : err.message;
-      setNote(text);
-      say(text);
+      await appSays(err.kind === "unknown" ? "I could not use the microphone. Please press Talk and try again." : err.message).catch(() => undefined);
+      setDlg(null);
     } finally {
       releaseMic();
     }
   }
   /** Guided demo, after a payment: the app asks if there is anything else, and the conversation goes on. */
-  async function anythingElse() {
-    const ask = "Do you want to do anything else? Say yes or no.";
+  async function anythingElse(paid: string) {
     const bye = "Okay. Press Talk whenever you need me.";
+    dlgStop.current = false;
+    setDlg({ mode: "connecting", lines: paid ? [{ who: "app", text: paid }] : [] }); // the receipt it just said, then the question
     warmMic();
     try {
       for (let tries = 0; tries < 2; tries++) {
-        const q = tries === 0 ? ask : "Sorry, I did not catch that. Do you want to do anything else? Say yes or no.";
-        setNote(q);
-        await voice.speak(q);
-        const heard = await heardOnce((t) => replyOf(t) !== "unclear");
+        await appSays(tries === 0 ? "Do you want to do anything else? Say yes or no." : "Sorry, I did not catch that. Do you want to do anything else? Say yes or no.");
+        if (dlgStop.current) return;
+        const heard = await youSay((t) => replyOf(t) !== "unclear");
+        if (dlgStop.current) return;
         const reply = replyOf(heard);
         if (reply === "save" || reply === "yes") {
           releaseMic(); // demoCommand opens and closes its own
-          await demoCommand(reply === "save" ? heard : "");
+          await demoCommand(reply === "save" ? heard : "", false);
           return;
         }
         if (reply === "no") break;
       }
-      setNote(bye);
-      await voice.speak(bye);
+      await appSays(bye);
+      setDlg(null);
     } catch {
       setNote(bye);
+      setDlg(null);
     } finally {
       releaseMic();
     }
   }
   useEffect(() => {
-    const go = () => void anythingElse();
+    const go = (e: Event) => void anythingElse(String((e as CustomEvent).detail ?? ""));
     window.addEventListener("payalone:anything-else", go);
     return () => window.removeEventListener("payalone:anything-else", go);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const shown: Live = dlg ? { ...live, mode: dlg.mode, lines: dlg.lines, end: endDlg } : live;
   const openSettings = () => {
     const d = document.getElementById("settings") as HTMLDetailsElement | null;
     if (d) d.open = true;
@@ -2581,10 +2611,10 @@ function Home(props: {
         </nav>
       </main>
 
-      <VoicePanel live={live} onTalk={() => void talk()} name={name} />
+      <VoicePanel live={shown} onTalk={() => void talk()} name={name} />
       {showCode && <PayCodeSheet payCode={customer.payCode} say={say} onClose={() => setShowCode(false)} />}
       {showGrow && <GrowSheet say={say} onStarted={() => { setShowGrow(false); props.refresh(); }} onClose={() => setShowGrow(false)} />}
-      {live.mode && <LiveOverlay live={live} />}
+      {shown.mode && <LiveOverlay live={shown} />}
     </div>
   );
 }
