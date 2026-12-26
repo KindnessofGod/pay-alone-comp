@@ -6,7 +6,7 @@ import { api, errorText, type ApiError } from "@/lib/client";
 import { formatAmount, nairaFee, nairaOf, speakAmount, type Amount } from "@/lib/money";
 import { speechHost, tellDemo } from "@/lib/speechhost";
 import { answerSentence, askingSentence, savingSentence } from "@/lib/voice/sentences";
-import { saveCommand } from "@/lib/voice/command";
+import { replyOf, saveCommand } from "@/lib/voice/command";
 import { BrowserSpeechOutput, HostedSpeechOutput } from "@/lib/speech";
 import { startAuthentication, startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
 import { inNativeApp, nativeCreateKey, nativeSign } from "@/lib/native";
@@ -818,10 +818,16 @@ export default function WalletPage() {
       setNotice({ text, good: r.status === "paid", walletSaid: r.failure?.walletSaid });
       tellDemo(window, r.status === "paid" ? "paid" : "not_paid", text);
       if (quiet) return; // the live voice already told the customer
+      if (r.status === "paid" && speechHost(window) !== window && prefs.on) {
+        // Guided demo: after the receipt, the conversation goes on ("Do you want to do anything else?").
+        await (prefs.natural ? hosted.play({ what: "result", id: r.id, lang: prefs.lang }, text) : voice.speak(text));
+        window.dispatchEvent(new Event("payalone:anything-else"));
+        return;
+      }
       if (r.status === "paid") sayOurs({ what: "result", id: r.id }, text);
       else say(text);
     },
-    [refresh, say, sayOurs],
+    [refresh, say, sayOurs, prefs],
   );
 
   // Stage mode: send what is happening to the studio page (/stage?k=…). The agent's voice goes from liveVoice.
@@ -2050,16 +2056,16 @@ function LiveOverlay({ live }: { live: Live }) {
 // ---------- home ----------
 
 /** One short answer: the browser's own recognition and our server's listening at once; the server's words win. */
-async function heardOnce(): Promise<string> {
+async function heardOnce(clear: (t: string) => boolean = (t) => Boolean(saveCommand(t))): Promise<string> {
   const local = canListenTwice() ? recognizeAlongside() : null;
   try {
     const wav = await recordAnswer();
     if (wav) {
       const res = await fetch("/api/voice/listen?lang=en", { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
       const data = (await res.json().catch(() => ({}))) as { heard?: string };
-      if (data.heard && saveCommand(data.heard)) return data.heard.slice(0, 200);
+      if (data.heard && clear(data.heard)) return data.heard.slice(0, 200);
       const mine = local ? await Promise.race([local.result, new Promise<string[]>((r) => setTimeout(() => r([]), 1500))]) : [];
-      return (mine.find((t) => saveCommand(t)) ?? data.heard ?? mine[0] ?? "").slice(0, 200);
+      return (mine.find((t) => clear(t)) ?? data.heard ?? mine[0] ?? "").slice(0, 200);
     }
     return local ? ((await local.result)[0] ?? "").slice(0, 200) : await recognizeLocal();
   } finally {
@@ -2104,23 +2110,26 @@ function Home(props: {
    * command instead. Only savings for now. The amount then comes back from the wallet's quote and is read out
    * on the approval screen, which still needs the PIN or fingerprint. Voice never moves money.
    */
-  async function demoCommand() {
+  async function demoCommand(already = "") {
     const ask = "What would you like to do? You can say: put 5,000 naira in my savings.";
-    setNote(ask);
     warmMic();
     try {
-      await voice.speak(ask);
-      const heard = await heardOnce();
+      let heard = already;
+      if (!heard) {
+        setNote(ask);
+        await voice.speak(ask);
+        heard = await heardOnce();
+      }
       const amount = saveCommand(heard);
       if (!amount) {
         const text = heard
-          ? `I heard: ${heard}. I can only put money in your savings in this demo. Press Talk and say: put 5,000 naira in my savings.`
+          ? `I heard: ${heard.replace(/[.!?\s]+$/, "")}. I can only put money in your savings in this demo. Press Talk and say: put 5,000 naira in my savings.`
           : "I did not hear anything. Press Talk and say: put 5,000 naira in my savings.";
         setNote(text);
         say(text);
         return;
       }
-      setNote(`I heard: ${heard}. Getting the exact amount from your wallet.`);
+      setNote(`I heard: ${heard.replace(/[.!?\s]+$/, "")}. Getting the exact amount from your wallet.`);
       await api("/api/wallet/grow", { method: "POST", body: { action: "save", amount } });
       props.refresh(); // the approval screen opens and reads the wallet's own amount
     } catch (e) {
@@ -2132,6 +2141,39 @@ function Home(props: {
       releaseMic();
     }
   }
+  /** Guided demo, after a payment: the app asks if there is anything else, and the conversation goes on. */
+  async function anythingElse() {
+    const ask = "Do you want to do anything else? Say yes or no.";
+    const bye = "Okay. Press Talk whenever you need me.";
+    warmMic();
+    try {
+      for (let tries = 0; tries < 2; tries++) {
+        const q = tries === 0 ? ask : "Sorry, I did not catch that. Do you want to do anything else? Say yes or no.";
+        setNote(q);
+        await voice.speak(q);
+        const heard = await heardOnce((t) => replyOf(t) !== "unclear");
+        const reply = replyOf(heard);
+        if (reply === "save" || reply === "yes") {
+          releaseMic(); // demoCommand opens and closes its own
+          await demoCommand(reply === "save" ? heard : "");
+          return;
+        }
+        if (reply === "no") break;
+      }
+      setNote(bye);
+      await voice.speak(bye);
+    } catch {
+      setNote(bye);
+    } finally {
+      releaseMic();
+    }
+  }
+  useEffect(() => {
+    const go = () => void anythingElse();
+    window.addEventListener("payalone:anything-else", go);
+    return () => window.removeEventListener("payalone:anything-else", go);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const openSettings = () => {
     const d = document.getElementById("settings") as HTMLDetailsElement | null;
     if (d) d.open = true;
