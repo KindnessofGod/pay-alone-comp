@@ -180,3 +180,10 @@ export function savingSentence(lang: Lang, a: { receive: Amount; debit: Amount }
   if (lang === "pcm") return fee ? `You wan put ${r} for your savings. The charge na ${fee} naira. Everything together, ${d} go comot from your account.` : `You wan put ${r} for your savings. No charge.`;
   return fee ? `You are moving ${r} into your savings. The charge is ${fee} naira. In total, ${d} will leave your account.` : `You are moving ${r} into your savings. There is no charge.`;
 }
+
+/** The guided demo's receipt: one short, happy line (the long one with the limit was too long, 26 Dec). */
+export function congratsSentence(lang: Lang, a: { name: string; debit: Amount; save?: boolean }) {
+  const d = speakAmount(a.debit);
+  if (lang === "pcm") return a.save ? `E don enter! ${d} don enter your savings.` : `E don pay! Congratulations, your ${d} don reach ${a.name}.`;
+  return a.save ? `Congratulations! ${d} is now in your savings.` : `Congratulations! You paid ${d} to ${a.name}.`;
+}

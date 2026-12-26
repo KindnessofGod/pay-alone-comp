@@ -255,3 +255,7 @@
 .sheet-steps h3 { margin: 0.4rem 0 0.2rem; font-size: 1.1rem; font-weight: 600; }
 .sheet-steps ol { margin: 0.4rem 0 0; padding-left: 1.3rem; display: grid; gap: 0.45rem; }
 .sheet-steps ol button { margin: 0; }
+
+/* The green receipt stays in view on top of the voice panel, so "Congratulations" is seen while the voice talks. */
+.voice-full .vp-paid { margin: 0 0 0.6rem; }
+.voice-full .vp-paid p { color: #0f3b30; margin: 0; }
