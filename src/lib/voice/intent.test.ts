@@ -14,6 +14,12 @@ describe("intentOf", () => {
     expect(intentOf("No, pay", "en")).toBe("refuse");
     expect(intentOf("yes no", "en")).toBe("refuse");
   });
+  it("hears 'no problem' and 'no wahala' as agreement, not a refusal (heard live on 26 Dec)", () => {
+    expect(intentOf("No problem, send the money", "en")).toBe("pay");
+    expect(intentOf("no wahala, pay am", "pcm")).toBe("pay");
+    expect(intentOf("No worries, go ahead", "en")).toBe("pay");
+    expect(intentOf("no problem, but don't pay", "en")).toBe("refuse");
+  });
   it("hears a negative that contains the word pay as a refusal", () => {
     expect(intentOf("Don't pay", "en")).toBe("refuse");
     expect(intentOf("No pay am", "pcm")).toBe("refuse");

@@ -39,7 +39,7 @@ export function saveCommand(text: string): string | null {
 /** The answer to "Do you want to do anything else?". A no wins over a yes word ("okay, no"). */
 export function replyOf(text: string): "yes" | "no" | "save" | "unclear" {
   if (saveCommand(text)) return "save";
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().replace(/\bno (problem|problems|wahala|worries|worry)\b/g, " okay ");
   if (/\b(no|nope|nah|nothing|not|don'?t|do not|done|that'?s all|that is all|bye|goodbye|stop)\b/.test(t)) return "no";
   if (/\b(yes|yeah|yea|yep|ok|okay|sure|please|i do|go on|another)\b/.test(t)) return "yes";
   return "unclear";

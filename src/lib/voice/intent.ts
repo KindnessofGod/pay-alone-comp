@@ -77,8 +77,14 @@ function has(heard: string, words: string[]): boolean {
 
 export const MAX_WORDS = 9;
 
+// "No problem" and friends mean yes: they are taken out before the "no" check (heard live on 26 Dec).
+const AGREE = /\bno (problem|problems|wahala|worries|worry|wahala at all)\b/g;
+
 export function intentOf(text: string, lang: Lang): Intent {
-  const heard = normalise(text);
+  const raw = normalise(text);
+  const agreed = AGREE.test(raw);
+  AGREE.lastIndex = 0;
+  const heard = agreed ? raw.replace(AGREE, " okay ") : raw;
   if (heard.trim().split(" ").length > MAX_WORDS) return "unclear";
   // Check English words too: people mix languages.
   const said = (list: Record<Lang, string[]>) => has(heard, list[lang]) || has(heard, list.en);
