@@ -4,7 +4,7 @@ import { voiceGrant } from "@/lib/voice/entitlement";
 import { recordUsage } from "@/lib/usage";
 import { synthesize } from "@/lib/voice/providers";
 import { exceedsCap, remainingOfCap } from "@/lib/money";
-import { answerSentence, askingSentence, howtoSentence, savingSentence, isLang, leftSentence, paidWithLeftSentence, replySentence, resultSentence, type HowTo, type ReplyKind } from "@/lib/voice/sentences";
+import { answerSentence, askingSentence, howtoSentence, savingSentence, congratsSentence, isLang, leftSentence, paidWithLeftSentence, replySentence, resultSentence, type HowTo, type ReplyKind } from "@/lib/voice/sentences";
 
 const REPLIES: ReplyKind[] = ["who", "left", "help", "unclear"];
 
@@ -57,7 +57,9 @@ export async function GET(req: Request) {
       } else if (what === "result") {
         const cap = capSummary(customer.cap);
         text =
-          r.status === "paid" && r.paid
+          r.status === "paid" && r.paid && q.get("short") === "1"
+            ? congratsSentence(lang, { name: r.merchantName, debit: r.paid.debitAmount, save: r.purpose === "save" })
+            : r.status === "paid" && r.paid
             ? paidWithLeftSentence(lang, { name: r.merchantName, debit: r.paid.debitAmount, ...(cap && cap.status === "active" ? { left: cap.left, limit: cap.limit } : {}) })
             : resultSentence(lang, { paid: false, name: r.merchantName });
       } else {

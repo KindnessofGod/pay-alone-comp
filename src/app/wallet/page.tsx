@@ -5,7 +5,7 @@ import { AppBar, Icon } from "@/components/ui";
 import { api, errorText, type ApiError } from "@/lib/client";
 import { formatAmount, nairaFee, nairaOf, speakAmount, type Amount } from "@/lib/money";
 import { speechHost, tellDemo } from "@/lib/speechhost";
-import { answerSentence, askingSentence, savingSentence } from "@/lib/voice/sentences";
+import { answerSentence, askingSentence, congratsSentence, savingSentence } from "@/lib/voice/sentences";
 import { replyOf, saveCommand } from "@/lib/voice/command";
 import { BrowserSpeechOutput, HostedSpeechOutput } from "@/lib/speech";
 import { startAuthentication, startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
@@ -813,17 +813,23 @@ export default function WalletPage() {
 
   const finish = useCallback(
     async (r: RequestView, quiet = false) => {
+      const demo = speechHost(window) !== window;
+      if (demo && r.status === "paid" && r.paid) {
+        // Guided demo: the green receipt shows at once, before anything else is fetched, with one short line.
+        const text = congratsSentence("en", { name: titleCase(r.merchantName), debit: r.paid.debitAmount, save: r.purpose === "save" });
+        setNotice({ text, good: true });
+        tellDemo(window, "paid", text);
+        void refresh();
+        if (quiet || !prefs.on) return; // the live voice already said it
+        await (prefs.natural ? hosted.play({ what: "result", short: "1", id: r.id, lang: prefs.lang }, text) : voice.speak(text));
+        window.dispatchEvent(new CustomEvent("payalone:anything-else", { detail: text }));
+        return;
+      }
       const s = await refresh();
       const text = resultSentence(r, s?.customer?.cap ?? null);
       setNotice({ text, good: r.status === "paid", walletSaid: r.failure?.walletSaid });
       tellDemo(window, r.status === "paid" ? "paid" : "not_paid", text);
       if (quiet) return; // the live voice already told the customer
-      if (r.status === "paid" && speechHost(window) !== window && prefs.on) {
-        // Guided demo: after the receipt, the conversation goes on ("Do you want to do anything else?").
-        await (prefs.natural ? hosted.play({ what: "result", id: r.id, lang: prefs.lang }, text) : voice.speak(text));
-        window.dispatchEvent(new CustomEvent("payalone:anything-else", { detail: text }));
-        return;
-      }
       if (r.status === "paid") sayOurs({ what: "result", id: r.id }, text);
       else say(text);
     },
@@ -1334,7 +1340,12 @@ function Approve({
         if (speechHost(window) !== window) {
           // Guided demo (any payment, sellers' and the customer's own): the agent opens the same choice as a press of Approve payment (fingerprint or PIN).
           const p = new Promise<string>((res) => (toolWait.current = res));
-          openPinRef.current();
+          openPinRef.current(true); // shown at once, said only once the agent has stopped talking: one voice at a time
+          void (async () => {
+            for (let i = 0; i < 40 && live.session.current && live.modeNow() === "speaking"; i++) await new Promise((r) => setTimeout(r, 200));
+            await new Promise((r) => setTimeout(r, 300));
+            say(DEMO_CHOOSE_PROMPT);
+          })();
           return p;
         }
         void sayHowTo();
@@ -1551,16 +1562,16 @@ function Approve({
   }
 
   /** Guided demo: after "pay" or Approve payment, ask how to approve: fingerprint or PIN. */
-  const openPinRef = useRef<() => void>(() => undefined);
-  openPinRef.current = () => openPin();
-  function openPin() {
+  const openPinRef = useRef<(quiet?: boolean) => void>(() => undefined);
+  openPinRef.current = (quiet) => openPin(quiet);
+  function openPin(quiet = false) {
     if (hearing) askStop.current = true; // stop listening; the choice takes over
     setHearing("");
     setPin("");
     setPinStep("choose");
     setMessage(DEMO_CHOOSE_PROMPT);
     setTalk((t) => [...t, { who: "app", text: DEMO_CHOOSE_PROMPT }]);
-    say(DEMO_CHOOSE_PROMPT);
+    if (!quiet) say(DEMO_CHOOSE_PROMPT);
   }
 
   function chooseFinger() {
@@ -2055,9 +2066,19 @@ function VoicePanel({ live, onTalk, name }: { live: Live; onTalk: () => void; na
 }
 
 /** On a phone, the conversation fills the screen in the same lit panel. */
-function LiveOverlay({ live }: { live: Live }) {
+function LiveOverlay({ live, paid }: { live: Live; paid?: string }) {
   return (
     <div className="voice-panel voice-full" role="dialog" aria-modal="true" aria-label="Talking to Pay Alone">
+      {paid && (
+        <div className="status good vp-paid" role="status">
+          <span className="status-icon">
+            <Icon name="check" size={18} />
+          </span>
+          <div>
+            <p>{paid}</p>
+          </div>
+        </div>
+      )}
       <VoiceStage live={live} onTalk={() => undefined} full />
     </div>
   );
@@ -2634,7 +2655,7 @@ function Home(props: {
       <VoicePanel live={shown} onTalk={() => void talk()} name={name} />
       {showCode && <PayCodeSheet payCode={customer.payCode} say={say} onClose={() => setShowCode(false)} />}
       {showGrow && <GrowSheet say={say} onStarted={() => { setShowGrow(false); props.refresh(); }} onClose={() => setShowGrow(false)} />}
-      {shown.mode && <LiveOverlay live={shown} />}
+      {shown.mode && <LiveOverlay live={shown} paid={notice?.good ? notice.text : undefined} />}
     </div>
   );
 }

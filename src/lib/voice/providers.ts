@@ -20,20 +20,32 @@ const ORDER: Record<Lang, Provider[]> = {
   ha: ["elevenlabs", "spitch"],
 };
 
-async function eleven(text: string, lang: Lang, own?: string): Promise<ArrayBuffer> {
+/**
+ * Streams the audio: the first words reach the phone while the rest is still being made, so the voice starts
+ * in about a second instead of after the whole sentence (a whole sentence took about 3.6 s, measured 26 Dec).
+ * The time limit covers only the wait for the start of the audio, never the stream itself.
+ */
+async function eleven(text: string, lang: Lang, own?: string): Promise<ReadableStream<Uint8Array>> {
   const key = own ?? process.env.ELEVENLABS_API_KEY;
   if (!key) throw new Error("no key");
-  const call = (languageCode?: string) =>
-    fetch(`https://api.elevenlabs.io/v1/text-to-speech/${ELEVEN_VOICE}?output_format=mp3_44100_128`, {
-      method: "POST",
-      headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
-      body: JSON.stringify({ text, model_id: ELEVEN_MODEL, ...(languageCode ? { language_code: languageCode } : {}) }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+  const call = async (languageCode?: string) => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    try {
+      return await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${ELEVEN_VOICE}/stream?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
+        body: JSON.stringify({ text, model_id: ELEVEN_MODEL, ...(languageCode ? { language_code: languageCode } : {}) }),
+        signal: ctl.signal,
+      });
+    } finally {
+      clearTimeout(t);
+    }
+  };
   let res = await call(ELEVEN_LANG[lang]);
   if (res.status === 400 || res.status === 422) res = await call(undefined); // language not accepted: let the model infer it
-  if (!res.ok) throw new Error(`elevenlabs ${res.status}`);
-  return res.arrayBuffer();
+  if (!res.ok || !res.body) throw new Error(`elevenlabs ${res.status}`);
+  return res.body;
 }
 
 async function spitch(text: string, lang: Lang): Promise<ArrayBuffer> {
@@ -45,7 +57,7 @@ async function spitch(text: string, lang: Lang): Promise<ArrayBuffer> {
 }
 
 /** Returns MP3 audio and which service made it, or throws if every service failed. */
-export async function synthesize(text: string, lang: Lang, opts: { elevenKey?: string } = {}): Promise<{ audio: ArrayBuffer; provider: Provider }> {
+export async function synthesize(text: string, lang: Lang, opts: { elevenKey?: string } = {}): Promise<{ audio: ArrayBuffer | ReadableStream<Uint8Array>; provider: Provider }> {
   const errors: string[] = [];
   // A visitor's own key powers ElevenLabs only; the owner's Spitch credits are never used for them.
   for (const p of opts.elevenKey ? ORDER[lang].filter((x) => x === "elevenlabs") : ORDER[lang]) {
