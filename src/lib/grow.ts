@@ -132,6 +132,8 @@ const investUrl = () => process.env.INVEST_WALLET_ADDRESS_URL || "https://ilp.in
 
 /** The demo wallet saves into its own pretend savings pot on the simulated wallet (play money). */
 export const DEMO_SAVINGS = `${MOCK_HOST}/demo-savings`;
+/** ...and practises investing into its own pretend investment pot (play money, live share prices). */
+export const DEMO_INVEST = `${MOCK_HOST}/demo-invest`;
 
 export async function saveMoney(customer: Customer, amountMajor: string): Promise<PaymentRequest & { saidNaira?: string }> {
   const to = isMockWallet(customer.wallet.id) ? DEMO_SAVINGS : savingsUrl();
@@ -140,10 +142,11 @@ export async function saveMoney(customer: Customer, amountMajor: string): Promis
 }
 
 export async function investPractice(customer: Customer, share: string, amountMajor: string): Promise<PaymentRequest & { saidNaira?: string }> {
-  if (!investUrl()) throw new DomainError("wrong_state", "Practice investing is not set up yet.");
+  const to = isMockWallet(customer.wallet.id) ? DEMO_INVEST : investUrl();
+  if (!to) throw new DomainError("wrong_state", "Practice investing is not set up yet.");
   const w = findShare(share);
   if (!w) throw new DomainError("not_found", `I can only invest in: ${WATCH.map((x) => x.name).join(", ")}.`);
-  return prepareOutgoing(customer, investUrl(), `practice investment in ${w.name}`, amountMajor, {
+  return prepareOutgoing(customer, to, `practice investment in ${w.name}`, amountMajor, {
     purpose: "invest",
     description: `Practice investment: ${w.symbol}`,
     check: async (a: Amount) => {

@@ -103,6 +103,8 @@ export async function GET(req: Request) {
     // The waiting payment, if any. Amounts from the wallet's quote.
     let pending = "none";
     let first = HELLO[lang];
+    // Straight after a payment: the conversation goes on.
+    if (q.get("after") === "1") first = lang === "pcm" ? "E don enter. You wan do anything else?" : "Done. Do you want to do anything else?";
     // Just back from the wallet's page with a new limit: say so first.
     if (active && Date.now() - Date.parse(active.grantedAt) < 3 * 60_000) {
       first = lang === "pcm" ? `Welcome back. Your new limit don set: ${speakAmount(active.limit)} every ${active.every}. Wetin you wan do next?` : `Welcome back. Your new spending limit is set: ${speakAmount(active.limit)} each ${active.every}. What would you like to do next?`;
