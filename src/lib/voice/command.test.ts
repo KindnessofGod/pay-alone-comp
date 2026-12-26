@@ -28,6 +28,7 @@ describe("answer to: do you want to do anything else?", () => {
     expect(replyOf("nothing else")).toBe("no");
     expect(replyOf("I'm done, that's all")).toBe("no");
     expect(replyOf("Not now")).toBe("no");
+    expect(replyOf("No problem")).toBe("yes");
     expect(replyOf("Yes, put 2,000 in my savings")).toBe("save");
     expect(replyOf("save 5000 naira")).toBe("save");
   });

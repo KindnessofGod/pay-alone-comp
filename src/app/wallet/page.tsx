@@ -1295,6 +1295,8 @@ function Approve({
     if (!ready || !prefs.natural || !demoAlert(request) || demoAsked.current === request.id) return;
     const t = setTimeout(() => {
       if (demoAsked.current === request.id) return;
+      // The live conversation is already talking about it (the customer asked for it by voice): one voice only.
+      if (live.active.current) return;
       demoAsked.current = request.id;
       void askByVoice();
     }, 0); // start fetching the voice at once: the chime plays while it loads
@@ -1329,8 +1331,8 @@ function Approve({
     h.current = {
       approve: async () => {
         toolText.current = "";
-        if (demoAlert(request)) {
-          // Guided demo: the agent opens the same choice as a press of Approve payment (fingerprint or PIN).
+        if (speechHost(window) !== window) {
+          // Guided demo (any payment, sellers' and the customer's own): the agent opens the same choice as a press of Approve payment (fingerprint or PIN).
           const p = new Promise<string>((res) => (toolWait.current = res));
           openPinRef.current();
           return p;
