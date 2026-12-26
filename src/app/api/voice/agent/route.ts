@@ -75,8 +75,9 @@ export async function GET(req: Request) {
     }
     const hasDevice = Boolean(customer.deviceKeys?.length);
     const hasPasskey = passkeysForSite(customer.passkeys, await baseUrl()).length > 0;
-    const approveHow =
-      native && hasDevice
+    const approveHow = customer.demo
+      ? "Press Use fingerprint or Use PIN on the screen. The demo PIN is shown on the screen. Never say the PIN."
+      : native && hasDevice
         ? "Rest your finger on the Home button."
         : hasPasskey
           ? q.get("tap") === "1"
@@ -103,12 +104,13 @@ export async function GET(req: Request) {
     // The waiting payment, if any. Amounts from the wallet's quote.
     let pending = "none";
     let first = HELLO[lang];
-    // Straight after a payment: the conversation goes on.
-    if (q.get("after") === "1") first = lang === "pcm" ? "E don enter. You wan do anything else?" : "Done. Do you want to do anything else?";
+
     // Just back from the wallet's page with a new limit: say so first.
     if (active && Date.now() - Date.parse(active.grantedAt) < 3 * 60_000) {
       first = lang === "pcm" ? `Welcome back. Your new limit don set: ${speakAmount(active.limit)} every ${active.every}. Wetin you wan do next?` : `Welcome back. Your new spending limit is set: ${speakAmount(active.limit)} each ${active.every}. What would you like to do next?`;
     }
+    // Straight after a payment: the conversation goes on (this wins over the welcome-back line).
+    if (q.get("after") === "1") first = lang === "pcm" ? "E don enter. You wan do anything else?" : "Done. Do you want to do anything else?";
     if (r && r.quote) {
       const { receiveAmount, debitAmount } = r.quote;
       const over = Boolean(active && exceedsCap(active.limit, active.spent, debitAmount));

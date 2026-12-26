@@ -1329,6 +1329,12 @@ function Approve({
     h.current = {
       approve: async () => {
         toolText.current = "";
+        if (demoAlert(request)) {
+          // Guided demo: the agent opens the same choice as a press of Approve payment (fingerprint or PIN).
+          const p = new Promise<string>((res) => (toolWait.current = res));
+          openPinRef.current();
+          return p;
+        }
         void sayHowTo();
         let s = await activateRef.current(true);
         // A fingerprint that did not go through opens again by itself, without waiting for the voice.
@@ -1543,6 +1549,8 @@ function Approve({
   }
 
   /** Guided demo: after "pay" or Approve payment, ask how to approve: fingerprint or PIN. */
+  const openPinRef = useRef<() => void>(() => undefined);
+  openPinRef.current = () => openPin();
   function openPin() {
     if (hearing) askStop.current = true; // stop listening; the choice takes over
     setHearing("");
