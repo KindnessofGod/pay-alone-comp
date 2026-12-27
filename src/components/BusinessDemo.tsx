@@ -66,11 +66,22 @@ export default function BusinessDemo() {
     return () => { off = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  function send(said: string) {
+  async function send(said: string) {
     const s = said.trim();
     if (!s) return;
     try { speechSynthesis.cancel(); } catch { /* none */ }
-    const r = step(shopRef.current, s, cur);
+    setText("");
+    // Waiting for a yes: AI reads the whole answer ("no, that's wrong" is a no, "no wahala, save it" a yes).
+    // The word rule inside step() is only the backup if the AI cannot be reached.
+    let answer = s;
+    if (shopRef.current.pending) {
+      try {
+        const res = await fetch("/api/voice/understand", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: s, ask: "confirm", lang: "en" }) });
+        const m = ((await res.json()) as { meaning?: string }).meaning;
+        if (res.ok && m) answer = m === "yes" ? "yes" : m === "no" ? "no" : "unclear";
+      } catch { /* word rule */ }
+    }
+    const r = step(shopRef.current, answer, cur);
     setShop(r.state);
     setLines((l) => [...l, { who: "you", text: s }, { who: "sophie", text: r.reply }]);
     setText("");

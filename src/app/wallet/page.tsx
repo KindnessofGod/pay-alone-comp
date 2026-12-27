@@ -12,6 +12,7 @@ import { startAuthentication, startRegistration, WebAuthnAbortService } from "@s
 import { inNativeApp, nativeCreateKey, nativeSign } from "@/lib/native";
 import { canListen, canListenTwice, recognizeAlongside, recognizeLocal, recordAnswer, releaseMic, warmMic } from "@/lib/listen";
 import { intentOf, type Intent } from "@/lib/voice/intent";
+import type { Ask, Meaning } from "@/lib/voice/understand";
 import { LIVE_KEY, stageBrief, stageOpen, stageSend, stageStatus } from "@/lib/stage";
 import { startMirror } from "@/lib/mirror";
 import { nudgeAudio, payChime, report, stageMode, startLive, successChime, type LiveMode, type LiveSession } from "@/lib/liveVoice";
@@ -1450,15 +1451,17 @@ function Approve({
     // recording sent to the server. The first clear "pay" or "no" wins.
     if (!localOnly.current && canListenTwice()) {
       const local = recognizeAlongside();
-      const fromLocal = local.result.then((all) => {
-        const hit = all.map((t) => ({ t, i: intentOf(t, prefs.lang) })).find((x) => x.i !== "unclear");
-        return { intent: hit?.i ?? ("unclear" as Intent), heard: (hit?.t ?? all[0] ?? "").slice(0, 200) };
+      const fromLocal = local.result.then(async (all) => {
+        // AI reads the browser's best guess as a whole sentence (word rules only if the AI cannot be reached).
+        const t = (all[0] ?? "").slice(0, 200);
+        const r = await readSaid(t, "request", prefs.lang);
+        return { intent: r.meaning as Intent, heard: t };
       });
       const fromServer = (async () => {
         const wav = await recordAnswer();
         if (!wav) return { intent: "unclear" as Intent, heard: "" };
         setHearing("thinking");
-        const res = await fetch(`/api/voice/listen?lang=${prefs.lang}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
+        const res = await fetch(`/api/voice/listen?ask=request&lang=${prefs.lang}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
         const data = (await res.json().catch(() => ({}))) as { intent?: Intent; heard?: string };
         return { intent: data.intent ?? ("unclear" as Intent), heard: data.heard ?? "" };
       })().catch(() => ({ intent: "unclear" as Intent, heard: "" }));
@@ -1472,7 +1475,7 @@ function Approve({
       const wav = await recordAnswer();
       if (!wav) return fallbackHear();
       setHearing("thinking");
-      const res = await fetch(`/api/voice/listen?lang=${prefs.lang}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
+      const res = await fetch(`/api/voice/listen?ask=request&lang=${prefs.lang}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
       const data = (await res.json().catch(() => ({}))) as { intent?: Intent; heard?: string; unavailable?: boolean };
       if (data.intent && data.intent !== "unclear") return { intent: data.intent, heard: data.heard ?? "" };
       if (data.unavailable || !res.ok) localOnly.current = true;
@@ -1485,7 +1488,7 @@ function Approve({
   async function fallbackHear(): Promise<{ intent: Intent; heard: string }> {
     setHearing("listening");
     const text = await recognizeLocal();
-    return { intent: text ? intentOf(text, prefs.lang) : "unclear", heard: text.slice(0, 200) };
+    return { intent: text ? ((await readSaid(text, "request", prefs.lang)).meaning as Intent) : "unclear", heard: text.slice(0, 200) };
   }
 
   /**
@@ -2096,19 +2099,43 @@ function LiveOverlay({ live, paid }: { live: Live; paid?: string }) {
 
 // ---------- home ----------
 
-/** One short answer: the browser's own recognition and our server's listening at once; the server's words win. */
-async function heardOnce(clear: (t: string) => boolean = (t) => Boolean(saveCommand(t))): Promise<string> {
+type Said = { meaning: Meaning; amountNaira?: string };
+
+/**
+ * AI reads a sentence as a whole, in the context of the question asked (server route). If the route cannot
+ * be reached, the old word rules are the backup. Voice never moves money: the page only opens the next screen.
+ */
+async function readSaid(text: string, ask: Ask, lang: Lang): Promise<Said> {
+  if (!text.trim()) return { meaning: "unclear" };
+  try {
+    const res = await fetch("/api/voice/understand", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, ask, lang }) });
+    const data = (await res.json()) as { meaning?: Meaning; amountNaira?: string };
+    if (res.ok && data.meaning) return { meaning: data.meaning, amountNaira: data.amountNaira };
+  } catch {
+    // the backup below
+  }
+  if (ask === "request") return { meaning: intentOf(text, lang) };
+  const amount = saveCommand(text);
+  if (amount) return { meaning: "save", amountNaira: amount };
+  return { meaning: ask === "home" ? "unclear" : replyOf(text) };
+}
+
+/** One short answer: our server hears it and AI reads it; the browser's own recognition is the backup. */
+async function heardOnce(ask: "home" | "else"): Promise<{ heard: string } & Said> {
   const local = canListenTwice() ? recognizeAlongside() : null;
   try {
     const wav = await recordAnswer();
     if (wav) {
-      const res = await fetch("/api/voice/listen?lang=en", { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
-      const data = (await res.json().catch(() => ({}))) as { heard?: string };
-      if (data.heard && clear(data.heard)) return data.heard.slice(0, 200);
+      const res = await fetch(`/api/voice/listen?ask=${ask}&lang=en`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
+      const data = (await res.json().catch(() => ({}))) as { heard?: string; intent?: Meaning; amountNaira?: string };
+      if (data.heard && data.intent && data.intent !== "unclear") return { heard: data.heard.slice(0, 200), meaning: data.intent, amountNaira: data.amountNaira };
       const mine = local ? await Promise.race([local.result, new Promise<string[]>((r) => setTimeout(() => r([]), 1500))]) : [];
-      return (mine.find((t) => clear(t)) ?? data.heard ?? mine[0] ?? "").slice(0, 200);
+      const heard = (data.heard || mine[0] || "").slice(0, 200);
+      if (!data.heard && mine[0]) return { heard, ...(await readSaid(heard, ask, "en")) };
+      return { heard, meaning: (data.intent as Meaning) ?? "unclear", amountNaira: data.amountNaira };
     }
-    return local ? ((await local.result)[0] ?? "").slice(0, 200) : await recognizeLocal();
+    const heard = (local ? ((await local.result)[0] ?? "") : await recognizeLocal()).slice(0, 200);
+    return { heard, ...(await readSaid(heard, ask, "en")) };
   } finally {
     local?.stop();
   }
@@ -2170,12 +2197,13 @@ function Home(props: {
     await voice.speak(text);
   }
   /** One short answer from the customer, shown in the orb panel. */
-  async function youSay(clear?: (t: string) => boolean) {
+  async function youSay(ask: "home" | "else") {
     setDlg((d) => ({ mode: "listening", lines: d?.lines ?? [] }));
-    const heard = await heardOnce(clear);
-    if (heard) setDlg((d) => ({ mode: "connecting", lines: [...(d?.lines ?? []), { who: "you", text: heard }] }));
-    return heard;
+    const said = await heardOnce(ask);
+    if (said.heard) setDlg((d) => ({ mode: "connecting", lines: [...(d?.lines ?? []), { who: "you", text: said.heard }] }));
+    return said;
   }
+  /** `already`: a savings amount (whole naira) the customer already asked for. */
   async function demoCommand(already = "", fresh = true) {
     const ask = "What would you like to do? You can say: put 5,000 naira in my savings.";
     if (fresh) {
@@ -2184,14 +2212,16 @@ function Home(props: {
     }
     warmMic();
     try {
-      let heard = already;
-      if (!heard) {
+      let heard = "";
+      let amount = already;
+      if (!amount) {
         await appSays(ask);
         if (dlgStop.current) return;
-        heard = await youSay((t) => Boolean(saveCommand(t)));
+        const said = await youSay("home");
         if (dlgStop.current) return;
+        heard = said.heard;
+        amount = said.meaning === "save" && said.amountNaira ? said.amountNaira : "";
       }
-      const amount = saveCommand(heard);
       if (!amount) {
         await appSays(
           heard
@@ -2225,12 +2255,12 @@ function Home(props: {
       for (let tries = 0; tries < 2; tries++) {
         await appSays(tries === 0 ? "Do you want to do anything else? Say yes or no." : "Sorry, I did not catch that. Do you want to do anything else? Say yes or no.");
         if (dlgStop.current) return;
-        const heard = await youSay((t) => replyOf(t) !== "unclear");
+        const said = await youSay("else");
         if (dlgStop.current) return;
-        const reply = replyOf(heard);
+        const reply = said.meaning;
         if (reply === "save" || reply === "yes") {
           releaseMic(); // demoCommand opens and closes its own
-          await demoCommand(reply === "save" ? heard : "", false);
+          await demoCommand(reply === "save" ? (said.amountNaira ?? "") : "", false);
           return;
         }
         if (reply === "no") break;

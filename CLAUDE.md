@@ -17,6 +17,7 @@ The current priority is the **core Open Payments transaction, app to app** (rece
 6. Money is integers in minor units with `assetCode`/`assetScale`. No floats.
 7. Amounts spoken or shown to the user come from the **quote**, not from user input.
 8. Do not rely on APIs that do not exist: no balance endpoint, no client webhooks (poll), no escrow/refund.
+9. **Understand sentences, never single words** (Kindness, 27 Dec, standing). Anything the customer says or types is read by AI as a whole sentence in the context of the question (`src/lib/voice/understand.ts`): "No problem, send the money" is a yes. When it is unclear, ask again. Word rules (`intent.ts`, `command.ts`, `bizdemo.ts` `yesNo`) are only the backup when the AI is down. The AI's answer is reduced to a fixed label; money still moves only after the fingerprint or PIN, and amounts read back come from the quote.
 
 ## Docs map
 - `docs/BUILD_PROMPT.md`: the task, scope, stack, checklist, timeline.
