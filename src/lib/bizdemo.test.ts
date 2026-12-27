@@ -70,3 +70,11 @@ describe("currency follows the visitor", () => {
     expect(r.state.pending?.entry.amountMinor).toBe(7_800_000);
   });
 });
+
+describe("step with an AI reading", () => {
+  it("uses the reading instead of the word rules", async () => {
+    const { step: st, seedShop: seed, NGN: ngn } = await import("./bizdemo");
+    const r = st(seed(), "Mama Tunde took two bags, paid seventy-eight thousand", ngn, { kind: "sale", qty: 2, item: "bags of rice", amountMinor: 7_800_000 });
+    expect(r.state.pending?.entry).toMatchObject({ kind: "sale", amountMinor: 7_800_000 });
+  });
+});
