@@ -1,5 +1,5 @@
 // "Run your business" demo: Sophie's accounting, PRETEND data only, all in the browser.
-// No network, no real books. Reads and writes nothing outside this page's memory.
+// No real books: pretend shop kept in this page's memory. What the owner says is read by AI on the server (/api/voice/understand); the word rules here are the backup.
 // Money is integer kobo. Nothing is saved until the owner says yes.
 
 export type Entry = { kind: "sale" | "expense"; label: string; amountMinor: number };
@@ -93,7 +93,8 @@ export function seedShop(): Shop {
 
 export const profitOf = (s: Shop) => s.entries.reduce((a, e) => a + (e.kind === "sale" ? e.amountMinor : -e.amountMinor), 0);
 
-export function step(s: Shop, said: string, cur: Cur = NGN): { state: Shop; reply: string } {
+/** `read`: the AI's reading of what was said (whole sentence, in context). Without it, the word rules below decide. */
+export function step(s: Shop, said: string, cur: Cur = NGN, read?: Parsed): { state: Shop; reply: string } {
   const naira = (x: number) => fmt(x, cur);
   if (s.pending) {
     const yn = yesNo(said);
@@ -107,7 +108,7 @@ export function step(s: Shop, said: string, cur: Cur = NGN): { state: Shop; repl
     if (yn === "no") return { state: { ...s, pending: null }, reply: "Okay, I did not save it. Tell me again whenever you are ready." };
     return { state: s, reply: `Say yes to save it, or no to throw it away. ${s.pending.entry.label}, ${naira(s.pending.entry.amountMinor)}.` };
   }
-  const u = parseUtterance(said, cur.code === "USD" ? DEMO_RATE : 1);
+  const u = read ?? parseUtterance(said, cur.code === "USD" ? DEMO_RATE : 1);
   switch (u.kind) {
     case "sale": {
       const stockItem = Object.keys(STOCK_WORDS).find((k) => u.item.includes(k));

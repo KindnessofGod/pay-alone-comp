@@ -3,7 +3,7 @@ import { recordUsage } from "@/lib/usage";
 import { isLang, type Lang } from "@/lib/voice/sentences";
 import { understand, type Ask } from "@/lib/voice/understand";
 
-const ASKS: Ask[] = ["request", "else", "home", "confirm"];
+const ASKS: Ask[] = ["request", "else", "home", "confirm", "biz"];
 
 /**
  * Reads a sentence the browser's own speech recognition heard (or the business demo's answer) with AI,

@@ -3,11 +3,23 @@
 // Sophie speaks every reply (browser voice). Typing, tapping a phrase or the microphone all work.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SophieOrb } from "@/components/brand/SophieOrb";
-import { currencyFor, DEMO_RATE, fmt, NGN, profitOf, seedShop, step, usd, type Cur, type Shop } from "@/lib/bizdemo";
+import { currencyFor, DEMO_RATE, fmt, NGN, parseAmountMinor, profitOf, seedShop, step, usd, type Cur, type Parsed, type Shop } from "@/lib/bizdemo";
 import { api } from "@/lib/client";
 import { saySteady, unlockSpeech } from "@/lib/saysteady";
 
 type Line = { who: "sophie" | "you"; text: string };
+
+const STOCK_KEYS = ["rice", "beans", "garri"];
+/** Turns the AI's reading into the demo's own form. Amounts become integer kobo here (dollars at the pretend demo rate). */
+function readingOf(u: { meaning?: string; item?: string; qty?: number; amount?: string }, cur: Cur): Parsed {
+  const scale = cur.code === "USD" ? DEMO_RATE : 1;
+  const minor = u.amount ? parseAmountMinor(u.amount, scale) : null;
+  if (u.meaning === "sale" && u.item && minor) return { kind: "sale", qty: u.qty ?? 1, item: u.item, amountMinor: minor };
+  if (u.meaning === "expense" && u.item && minor) return { kind: "expense", item: u.item, amountMinor: minor };
+  if (u.meaning === "stock") return { kind: "stock", item: STOCK_KEYS.find((k) => u.item?.includes(k)) };
+  if (u.meaning === "profit" || u.meaning === "owed" || u.meaning === "help") return { kind: u.meaning };
+  return { kind: "unknown" };
+}
 const TRY = (c: Cur) => [c.code === "USD" ? "I sold 2 bags of rice for 52 dollars" : "I sold 2 bags of rice for 78k", "What's my profit?", "Who owes me money?", "How much rice do I have left?", c.code === "USD" ? "I spent 3 dollars on transport" : "I spent 5k on transport"];
 const hello = (c: Cur) => `Hi, I am Sophie. I do your accounting. I have already filled in a pretend shop for you. I have just heard a sale: 2 bags of rice for ${fmt(7_800_000, c)}. Say yes and I write it down. Then ask me your profit, who owes you, or what stock is left. You can talk to me, type, or tap a phrase.`;
 
@@ -73,15 +85,17 @@ export default function BusinessDemo() {
     setText("");
     // Waiting for a yes: AI reads the whole answer ("no, that's wrong" is a no, "no wahala, save it" a yes).
     // The word rule inside step() is only the backup if the AI cannot be reached.
+    // Otherwise AI reads a sale, a cost or a question as a whole sentence ("Mama Tunde took two bags, paid 78k").
+    const pending = Boolean(shopRef.current.pending);
     let answer = s;
-    if (shopRef.current.pending) {
-      try {
-        const res = await fetch("/api/voice/understand", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: s, ask: "confirm", lang: "en" }) });
-        const m = ((await res.json()) as { meaning?: string }).meaning;
-        if (res.ok && m) answer = m === "yes" ? "yes" : m === "no" ? "no" : "unclear";
-      } catch { /* word rule */ }
-    }
-    const r = step(shopRef.current, answer, cur);
+    let read: Parsed | undefined;
+    try {
+      const res = await fetch("/api/voice/understand", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: s, ask: pending ? "confirm" : "biz", lang: "en" }) });
+      const u = (await res.json()) as { meaning?: string; by?: string; item?: string; qty?: number; amount?: string };
+      if (res.ok && u.meaning && pending) answer = u.meaning === "yes" ? "yes" : u.meaning === "no" ? "no" : "unclear";
+      if (res.ok && u.meaning && !pending && u.by === "ai") read = readingOf(u, cur);
+    } catch { /* word rules */ }
+    const r = step(shopRef.current, answer, cur, read);
     setShop(r.state);
     setLines((l) => [...l, { who: "you", text: s }, { who: "sophie", text: r.reply }]);
     setText("");
